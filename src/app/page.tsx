@@ -1,65 +1,182 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useState, useMemo, useRef, useEffect } from "react";
+import Papa from "papaparse";
+import { Trash2, UploadCloud, AlertCircle } from "lucide-react";
+
+import {FilterType, Transaction, TransactionSchema} from "@/lib/types";
+import { calculateStatementStats } from "@/lib/statement";
+
+import Loader from "@/components/ui/Loader";
+import { Button } from "@/components/ui/button";
+import { SummaryCards } from "@/components/analyzer/summary-cards";
+import { Filters } from "@/components/analyzer/filters";
+import { TransactionTable } from "@/components/analyzer/transaction-table";
+import { TopExpenses } from "@/components/analyzer/top-expenses";
+
+export default function BankAnalyzerPage() {
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [skippedRows, setSkippedRows] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterType, setFilterType] = useState<FilterType>("All");
+  const [isMounted, setIsMounted] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsMounted(true);
+
+    const loadSavedData = async () => {
+      const savedData = localStorage.getItem("bank-transactions");
+      if (savedData) {
+        try {
+          setTransactions(JSON.parse(savedData));
+        } catch (error) {
+          console.error("Помилка при читанні з localStorage", error);
+        }
+      }
+    };
+
+    loadSavedData();
+  }, []);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: (results) => {
+        const validData: Transaction[] = [];
+        let errorsCount = 0;
+
+        results.data.forEach((row) => {
+          const parsed = TransactionSchema.safeParse(row);
+          if (parsed.success) {
+            validData.push(parsed.data);
+          } else {
+            errorsCount++;
+          }
+        });
+
+        setTransactions(validData);
+        localStorage.setItem("bank-transactions", JSON.stringify(validData));
+        setSkippedRows(errorsCount);
+
+        if (fileInputRef.current) {
+          fileInputRef.current.value = "";
+        }
+      },
+    });
+  };
+
+  const handleUploadClick = () => {
+    fileInputRef.current?.click();
+  };
+
+  const filteredData = useMemo(() => {
+    return transactions.filter((t) => {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        t.counterparty.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q);
+      const matchesFilter =
+        filterType === "All"
+          ? true
+          : filterType === "Income"
+            ? t.amount > 0
+            : t.amount < 0;
+      return matchesSearch && matchesFilter;
+    });
+  }, [transactions, searchQuery, filterType]);
+
+  const stats = useMemo(
+    () => calculateStatementStats(transactions),
+    [transactions],
+  );
+
+  const handleClearData = () => {
+    setTransactions([]);
+    setSkippedRows(0);
+    setSearchQuery("");
+    setFilterType("All");
+    localStorage.removeItem("bank-transactions");
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-background text-foreground font-sans">
+      {!isMounted && <Loader />}
+
+      {isMounted && (
+        <div className="max-w-7xl mx-auto p-8 space-y-8">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight">
+                Statement analyzer
+              </h1>
+              <p className="text-muted-foreground mt-1">
+                Download CSV file for transaction analysis
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {transactions.length > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={handleClearData}
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/20"
+                >
+                  <Trash2 className="mr-2 h-4 w-4" /> Delete
+                </Button>
+              )}
+              <input
+                type="file"
+                accept=".csv"
+                onChange={handleFileUpload}
+                className="hidden"
+                ref={fileInputRef}
+              />
+              <Button onClick={handleUploadClick}>
+                <UploadCloud className="mr-2 h-4 w-4" />
+                {transactions.length > 0 ? "Download another" : "Download CSV"}
+              </Button>
+            </div>
+          </div>
+
+          {skippedRows > 0 && (
+            <div className="flex items-center gap-2 text-destructive bg-destructive/10 p-3 rounded-md border border-destructive/20">
+              <AlertCircle size={18} />
+              <span className="text-sm font-medium">
+                {skippedRows} invalid rows skipped. Check file format
+              </span>
+            </div>
+          )}
+
+          {transactions.length > 0 && (
+            <div className="space-y-8 animate-in fade-in duration-500">
+              <SummaryCards stats={stats} />
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <div className="lg:col-span-2 space-y-4">
+                  <Filters
+                    searchQuery={searchQuery}
+                    setSearchQuery={setSearchQuery}
+                    filterType={filterType}
+                    setFilterType={setFilterType}
+                  />
+                  <TransactionTable data={filteredData} />
+                </div>
+
+                <div className="lg:col-span-1">
+                  <TopExpenses items={stats.topCounterparties} />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      )}
     </div>
   );
 }
